@@ -261,6 +261,7 @@ jobs:
             echo "base=$BASE"
             echo "version=$BUILT_VERSION"
             echo "signature=$SIGNED"
+            echo "bundle=$(basename "$APP")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -290,14 +291,15 @@ jobs:
             | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
             | Built in Actions | run #${{ github.run_number }} |
 
-            **Install:** open the DMG and drag `Hermes.app` into `Applications`. Because the
-            build is unsigned, macOS quarantines it — clear the flag once with
+            **Install:** open the DMG and drag `${{ steps.stage.outputs.bundle }}` into
+            `Applications`. Because the build is unsigned, macOS quarantines it — clear the
+            flag once with
 
             ```sh
-            xattr -dr com.apple.quarantine /Applications/Hermes.app
+            xattr -dr com.apple.quarantine "/Applications/${{ steps.stage.outputs.bundle }}"
             ```
 
-            (or right-click the app → Open on first launch).
+            (or right-click the app → Open on first launch, then confirm).
 
             **Requirements:** macOS 13 Ventura or newer on Apple Silicon. This is the remote-only
             client: point it at a backend with **Settings → Gateways → Remote gateway**

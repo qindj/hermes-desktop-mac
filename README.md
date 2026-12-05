@@ -28,11 +28,11 @@ Every release here carries two assets built from the matching upstream tag:
 ## Install
 
 1. Download the `.dmg` from the [Releases](../../releases) page and open it.
-2. Drag `Hermes.app` to `Applications`.
+2. Drag the app bundle (`Hermes Light <commit7>.app`) to `Applications`.
 3. Clear the quarantine flag once, because the build is not notarized:
 
    ```sh
-   xattr -dr com.apple.quarantine /Applications/Hermes.app
+   xattr -dr com.apple.quarantine "/Applications/Hermes Light <commit7>.app"
    ```
 
    (or right-click the app → **Open** on first launch and confirm).
