@@ -26,6 +26,20 @@ Every release here carries two assets built from the matching upstream tag:
 
 ## Install
 
+### Homebrew (recommended)
+
+```sh
+brew tap qindj/hermes-desktop-mac https://github.com/qindj/hermes-desktop-mac
+brew install --cask qindj/hermes-desktop-mac/hermes-light
+```
+
+`brew upgrade --cask hermes-light` picks up a new release once the cask in this repo is bumped —
+which the release run does automatically (`.github/workflows/hermes-desktop-macos.yml`, job
+`update-cask`: it rewrites `version` + the DMG's `sha256` and commits). The two-argument `brew tap`
+form is used because Homebrew only infers `homebrew-<name>` repos for the one-argument form.
+
+### DMG
+
 1. Download the `.dmg` from the [Releases](../../releases) page and open it.
 2. Drag `Hermes Light.app` to `Applications` (the next release replaces it in place).
 3. Clear the quarantine flag once per download, because the build is not notarized:
@@ -44,8 +58,8 @@ Every release here carries two assets built from the matching upstream tag:
 The workflow is [`.github/workflows/hermes-desktop-macos.yml`](.github/workflows/hermes-desktop-macos.yml).
 
 ```
-check-release  →  build-mac  →  GitHub Release
-(Ubuntu)          (macos-15, arm64)
+check-release  →  build-mac  →  GitHub Release  →  update-cask
+(Ubuntu)          (macos-15, arm64)                (commits version + sha256)
 ```
 
 1. **check-release** asks the upstream API for the newest non-draft, non-prerelease release, resolves

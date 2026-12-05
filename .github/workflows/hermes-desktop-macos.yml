@@ -122,6 +122,9 @@ jobs:
     if: needs.check-release.outputs.needs_build == 'true'
     runs-on: macos-15          # GitHub-hosted Apple Silicon runner (arm64)
     timeout-minutes: 240
+    outputs:
+      dmg_sha256: ${{ steps.stage.outputs.dmg_sha256 }}
+      version:    ${{ steps.stage.outputs.version }}
     env:
       UPSTREAM_TAG: ${{ needs.check-release.outputs.tag }}
       VERSION:      ${{ needs.check-release.outputs.version }}
@@ -277,6 +280,7 @@ jobs:
             echo "version=$BUILT_VERSION"
             echo "signature=$SIGNED"
             echo "bundle=$(basename "$APP")"
+            echo "dmg_sha256=$(shasum -a 256 "dist/$BASE.dmg" | awk '{print $1}')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -306,7 +310,15 @@ jobs:
             | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
             | Built in Actions | run #${{ github.run_number }} |
 
-            **Install:** open the DMG and drag `${{ steps.stage.outputs.bundle }}` into
+            **Install (Homebrew):** the cask in this repo is bumped by the same run that
+            publishes this release.
+
+            ```sh
+            brew tap qindj/hermes-desktop-mac https://github.com/qindj/hermes-desktop-mac
+            brew install --cask qindj/hermes-desktop-mac/hermes-light
+            ```
+
+            **Install (DMG):** open the DMG and drag `${{ steps.stage.outputs.bundle }}` into
             `Applications`. Because the build is unsigned, macOS quarantines it — clear the
             flag once with
 
@@ -340,4 +352,58 @@ jobs:
             echo "- upstream: \`${{ env.UPSTREAM_TAG }}\` @ \`${{ needs.check-release.outputs.commit }}\`"
             echo "- signature: \`${{ steps.stage.outputs.signature }}\`"
             echo "- assets: \`${{ steps.stage.outputs.base }}.dmg\`, \`${{ steps.stage.outputs.base }}.zip\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ─── Keep Casks/hermes-light.rb in step with what was just published ─────
+  # `brew upgrade --cask` reads the tap: bumping version + sha256 here is what
+  # makes a release visible on a user's machine, so this job runs in the same
+  # run that uploaded the assets (no second workflow, no cross-repo token).
+  update-cask:
+    name: Update Homebrew cask
+    needs: [check-release, build-mac]
+    if: needs.check-release.outputs.needs_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.build-mac.outputs.version }}
+      SHA256:  ${{ needs.build-mac.outputs.dmg_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Rewrite version and sha256
+        run: |
+          set -euo pipefail
+          cask=Casks/hermes-light.rb
+          [ -n "${VERSION:-}" ] && [ -n "${SHA256:-}" ] || { echo "::error::build job did not report version/sha256"; exit 1; }
+          if ! grep -qE '^  version "' "$cask" || ! grep -qE '^  sha256 "' "$cask"; then
+            echo "::error::$cask lost its version/sha256 lines"; exit 1
+          fi
+          sed -i -E "s/^  version \".*\"$/  version \"${VERSION}\"/
+                     s/^  sha256 \"[0-9a-f]*\"$/  sha256 \"${SHA256}\"/" "$cask"
+          echo "--- cask after rewrite ---"
+          sed -n '1,12p' "$cask"
+          ruby -c "$cask"      # the file must still parse as Ruby
+          if git diff --quiet -- "$cask"; then
+            echo "cask already describes ${VERSION} (${SHA256}) — nothing to commit"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$cask"
+          git commit -m "cask: hermes-light ${VERSION}"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${{ github.event.repository.default_branch }}"; then exit 0; fi
+            echo "push rejected (attempt $attempt) — rebasing on the moved branch"
+            git pull --rebase origin "${{ github.event.repository.default_branch }}"
+          done
+          echo "::error::could not push the cask update"; exit 1
+
+      - name: Summary
+        run: |
+          {
+            echo "### Homebrew cask"
+            echo ""
+            echo "- \`Casks/hermes-light.rb\` → \`$VERSION\`, sha256 \`$SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
