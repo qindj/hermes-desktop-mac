@@ -286,7 +286,7 @@ jobs:
             | Upstream commit | `${{ needs.check-release.outputs.commit }}` |
             | App version (Info.plist) | `${{ steps.stage.outputs.version }}` |
             | Variant | light client (`--variant light`) — GUI only, no bundled agent |
-            | App bundle | `Hermes Light <commit7>.app` (upstream's commit-build identity: no self-update feed) |
+            | App bundle | `${{ steps.stage.outputs.bundle }}` (upstream's commit-build identity: no self-update feed) |
             | Signature | `${{ steps.stage.outputs.signature }}` (not notarized) |
             | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
             | Built in Actions | run #${{ github.run_number }} |
