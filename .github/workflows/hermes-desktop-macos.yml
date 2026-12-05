@@ -1,0 +1,315 @@
+# Unofficial macOS (Apple Silicon) build of Hermes Desktop, compiled from the
+# LATEST OFFICIAL RELEASE of NousResearch/hermes-agent.
+#
+# Contract:
+#   - One release here per upstream release. Nothing is built unless upstream
+#     publishes a version we have not published yet (same tag AND same commit).
+#     The dedupe check reads `releases/tags/<tag>` directly — never
+#     `releases?per_page=1`, which is ordered by created_at and is not "newest".
+#   - Build method is the documented local one: `scripts/build-bundle.sh
+#     --variant light` (see apps/desktop/BUILDING.md + NousResearch/hermes-agent
+#     issue thread). It produces a DMG and a ZIP in apps/desktop/release/.
+#   - The app is UNSIGNED and NOT notarized (no Apple Developer credentials in
+#     this repo). The workflow ad-hoc signs the .app only if electron-builder
+#     left it unsigned, because arm64 binaries need a signature to launch.
+#
+# Triggers:
+#   - daily (cron): detect a new upstream release
+#   - manual: same detection, plus an optional force rebuild / explicit tag
+#
+# Releases are created on the repo where this workflow runs.
+
+name: Hermes Desktop macOS (arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild even if this upstream version is already published here'
+        type: boolean
+        default: false
+      tag:
+        description: 'Upstream tag to build (blank = latest official release)'
+        type: string
+        required: false
+  schedule:
+    - cron: '5 5 * * *'   # every day 05:05 UTC — cheap check, build only on a new version
+
+permissions:
+  contents: write          # publish the GitHub Release
+
+concurrency:
+  group: hermes-desktop-mac
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: NousResearch/hermes-agent
+  VARIANT: light
+
+jobs:
+  # ─── Check: latest upstream release vs what this repo already published ──
+  check-release:
+    name: Check latest official release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag:         ${{ steps.detect.outputs.tag }}
+      version:     ${{ steps.detect.outputs.version }}
+      name:        ${{ steps.detect.outputs.name }}
+      commit:      ${{ steps.detect.outputs.commit }}
+      published:   ${{ steps.detect.outputs.published }}
+      needs_build: ${{ steps.detect.outputs.needs_build }}
+    steps:
+      - name: Detect new upstream release
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+          WANT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          api() { curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "$@"; }
+
+          # 1. The release we are building: an explicit tag, or the newest
+          #    published (non-draft, non-prerelease) upstream release.
+          if [ -n "${WANT_TAG:-}" ]; then
+            rel=$(api "https://api.github.com/repos/${UPSTREAM_REPO}/releases/tags/${WANT_TAG}")
+          else
+            rel=$(api "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest")
+          fi
+          TAG=$(jq -r '.tag_name' <<<"$rel")
+          NAME=$(jq -r '.name // .tag_name' <<<"$rel")
+          VERSION="${TAG#v}"
+          [ -n "$TAG" ] && [ "$TAG" != "null" ] || { echo "::error::could not read upstream release tag"; exit 1; }
+
+          # 2. The exact commit that tag points at (annotated tag → deref once).
+          ref=$(api "https://api.github.com/repos/${UPSTREAM_REPO}/git/ref/tags/${TAG}")
+          sha=$(jq -r '.object.sha' <<<"$ref")
+          if [ "$(jq -r '.object.type' <<<"$ref")" = "tag" ]; then
+            sha=$(api "https://api.github.com/repos/${UPSTREAM_REPO}/git/tags/${sha}" | jq -r '.object.sha')
+          fi
+
+          # 3. Have we already published THIS tag at THIS commit, with a dmg?
+          NEEDS_BUILD=true
+          PUBLISHED=''
+          if existing=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null); then
+            PUBLISHED=$(jq -r '
+              [ .assets[] | select(.name | endswith(".dmg")) | select(.size > 1000000) ] | length
+            ' <<<"$existing")
+            if [ "${PUBLISHED:-0}" -gt 0 ] \
+               && grep -q "upstream-commit: ${sha}" <<<"$(jq -r '.body // ""' <<<"$existing")"; then
+              NEEDS_BUILD=false
+            fi
+          fi
+
+          if [ "${FORCE:-false}" = "true" ]; then NEEDS_BUILD=true; fi
+
+          echo "upstream: ${TAG} (${NAME}) @ ${sha}"
+          echo "already published here: ${PUBLISHED:-0} dmg asset(s) → needs_build=${NEEDS_BUILD}"
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "name=${NAME}"
+            echo "commit=${sha}"
+            echo "published=${PUBLISHED:-0}"
+            echo "needs_build=${NEEDS_BUILD}"
+          } >> "$GITHUB_OUTPUT"
+
+  # ─── Build: compile the exact upstream release tag on Apple Silicon ──────
+  build-mac:
+    name: Build Hermes Desktop (macOS arm64)
+    needs: check-release
+    if: needs.check-release.outputs.needs_build == 'true'
+    runs-on: macos-15          # GitHub-hosted Apple Silicon runner (arm64)
+    timeout-minutes: 240
+    env:
+      UPSTREAM_TAG: ${{ needs.check-release.outputs.tag }}
+      VERSION:      ${{ needs.check-release.outputs.version }}
+      HERMES_DESKTOP_VARIANT: light
+
+    steps:
+      - name: Preflight (arch, disk, tools)
+        run: |
+          set -x
+          sw_vers
+          uname -m | grep -q arm64 || { echo "::error::expected an arm64 runner"; exit 1; }
+          git --version
+          python3 --version || true
+          df -h /
+          xcode-select -p
+
+      - name: Checkout upstream release tag
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ needs.check-release.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select the newest Xcode 26 (layered Icon Composer asset)
+        # apps/desktop/scripts/mac-icon.cjs compiles assets/icon.icon with
+        # actool from Xcode >= 26 and falls back to the legacy .icns otherwise.
+        run: |
+          set -euo pipefail
+          candidate=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "${candidate:-}" ]; then
+            sudo xcode-select -s "$candidate"
+            echo "selected $candidate"
+          else
+            echo "::warning::no Xcode 26+ on this runner; the macOS 26 layered icon is skipped"
+          fi
+          xcode-select -p
+          xcrun --find actool 2>/dev/null || true
+
+      - name: Set up host Python 3.13
+        # scripts/build-bundle.sh only needs a bootstrap interpreter >= 3.11;
+        # PM stages the pinned Python that actually ships in the payload.
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Free disk space / stop Spotlight
+        # DMG staging mounts an image and Spotlight indexing has caused detach
+        # timeouts on these runners (upstream does the same in its release job).
+        run: |
+          sudo mdutil -a -i off || true
+          rm -rf ~/Library/Developer/CoreSimulator/Caches/* 2>/dev/null || true
+          rm -rf ~/Library/Caches/Homebrew/* 2>/dev/null || true
+          df -h /
+
+      - name: Assert clean checkout
+        # The builder packages HEAD and refuses a dirty tree.
+        run: |
+          set -euo pipefail
+          dirty=$(git status --porcelain --untracked-files=all)
+          if [ -n "$dirty" ]; then echo "::error::checkout is dirty"; echo "$dirty" | head -50; exit 1; fi
+          echo "HEAD=$(git rev-parse HEAD)"
+          git describe --tags --always || true
+
+      - name: Build bundle (light variant → DMG + ZIP)
+        # The documented local build: no signing, no notarization, no publish.
+        # shell must be bash: the script is bash, not zsh-on-macOS default.
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-bundle.sh
+          ./scripts/build-bundle.sh --variant "$VARIANT"
+
+      - name: Inspect and stage artifacts
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          REL=apps/desktop/release
+          echo "--- release dir ---"; ls -lh "$REL"
+          APP=$(find "$REL" -maxdepth 2 -name '*.app' -type d | head -1)
+          [ -n "$APP" ] || { echo "::error::no .app produced"; exit 1; }
+          echo "app: $APP"
+
+          BUILT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          echo "Info.plist CFBundleShortVersionString = $BUILT_VERSION (upstream $VERSION)"
+          if [ -n "${VERSION:-}" ] && [ "$BUILT_VERSION" != "$VERSION" ]; then
+            echo "::warning::packaged version '$BUILT_VERSION' does not match upstream '$VERSION'"
+          fi
+
+          # arm64 binaries cannot launch without a signature. electron-builder
+          # skips signing when no Developer ID exists; ad-hoc sign in that case
+          # so the download at least runs after the quarantine bit is cleared.
+          SIGNED=as-built
+          if codesign --verify --strict "$APP" >/dev/null 2>&1; then
+            echo "electron-builder signature is valid:"
+            codesign -dv --verbose=2 "$APP" 2>&1 | head -20
+            if codesign -dv --verbose=2 "$APP" 2>&1 | grep -q 'Authority=Developer ID'; then
+              SIGNED=developer-id
+            elif codesign -dv --verbose=2 "$APP" 2>&1 | grep -q 'Signature=adhoc'; then
+              SIGNED=ad-hoc
+            fi
+          else
+            echo "::warning::unsigned app — ad-hoc signing it (required on Apple Silicon)"
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --strict --verbose=2 "$APP"
+            SIGNED=ad-hoc
+          fi
+          mkdir -p dist
+          BASE="Hermes-desktop-mac-arm64-${BUILT_VERSION}"
+          if [ "$SIGNED" = "ad-hoc" ]; then
+            # Rebuild both distributables from the re-signed bundle.
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/$BASE.zip"
+            STAGE=$(mktemp -d)
+            cp -R "$APP" "$STAGE/"
+            ln -s /Applications "$STAGE/Applications"
+            hdiutil create -volname "Hermes" -srcfolder "$STAGE" -ov -format UDZO "dist/$BASE.dmg" >/dev/null
+            rm -rf "$STAGE"
+          else
+            built_dmg=$(find "$REL" -maxdepth 1 -name '*.dmg' | head -1)
+            built_zip=$(find "$REL" -maxdepth 1 -name '*.zip' | head -1)
+            [ -n "$built_dmg" ] || { echo "::error::no dmg produced"; exit 1; }
+            [ -n "$built_zip" ] || { echo "::error::no zip produced"; exit 1; }
+            cp "$built_dmg" "dist/$BASE.dmg"
+            cp "$built_zip" "dist/$BASE.zip"
+          fi
+          ls -lh dist
+          {
+            echo "base=$BASE"
+            echo "version=$BUILT_VERSION"
+            echo "signature=$SIGNED"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ github.repository }}
+          tag_name: ${{ needs.check-release.outputs.tag }}
+          name: ${{ needs.check-release.outputs.name }} (macOS arm64)
+          overwrite_files: true
+          generate_release_notes: false
+          draft: false
+          prerelease: false
+          body: |
+            macOS (Apple Silicon / arm64) build of **Hermes Agent ${{ needs.check-release.outputs.version }}**,
+            compiled from upstream `${{ env.UPSTREAM_REPO }}` @ `${{ needs.check-release.outputs.tag }}`.
+
+            <!-- upstream-commit: ${{ needs.check-release.outputs.commit }} -->
+
+            | | |
+            |---|---|
+            | Upstream version | `${{ needs.check-release.outputs.version }}` |
+            | Upstream commit | `${{ needs.check-release.outputs.commit }}` |
+            | App version (Info.plist) | `${{ steps.stage.outputs.version }}` |
+            | Variant | light client (`--variant light`) — GUI only, no bundled agent |
+            | Signature | `${{ steps.stage.outputs.signature }}` (not notarized) |
+            | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
+            | Built in Actions | run #${{ github.run_number }} |
+
+            **Install:** open the DMG and drag `Hermes.app` into `Applications`. Because the
+            build is unsigned, macOS quarantines it — clear the flag once with
+
+            ```sh
+            xattr -dr com.apple.quarantine /Applications/Hermes.app
+            ```
+
+            (or right-click the app → Open on first launch).
+
+            **Requirements:** macOS 13 Ventura or newer on Apple Silicon. This is the remote-only
+            client: point it at a backend with **Settings → Gateways → Remote gateway**
+            (or `HERMES_DESKTOP_REMOTE_URL`).
+
+            **Update check:** **Help → About** must show `${{ steps.stage.outputs.version }}`,
+            otherwise you are running an older download.
+
+            **Unsigned / unofficial:** not affiliated with Nous Research; no Developer ID
+            signature and no notarization. See the repo README.
+          files: |
+            dist/${{ steps.stage.outputs.base }}.dmg
+            dist/${{ steps.stage.outputs.base }}.zip
+
+      - name: Summary
+        shell: bash
+        run: |
+          {
+            echo "### Hermes Desktop ${{ steps.stage.outputs.version }} (macOS arm64)"
+            echo ""
+            echo "- upstream: \`${{ env.UPSTREAM_TAG }}\` @ \`${{ needs.check-release.outputs.commit }}\`"
+            echo "- signature: \`${{ steps.stage.outputs.signature }}\`"
+            echo "- assets: \`${{ steps.stage.outputs.base }}.dmg\`, \`${{ steps.stage.outputs.base }}.zip\`"
+          } >> "$GITHUB_STEP_SUMMARY"
