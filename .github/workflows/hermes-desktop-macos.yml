@@ -189,11 +189,17 @@ jobs:
       - name: Build bundle (light variant → DMG + ZIP)
         # The documented local build: no signing, no notarization, no publish.
         # shell must be bash: the script is bash, not zsh-on-macOS default.
+        #
+        # Versions: both package.json and pyproject.toml in the tree carry the
+        # 0.0.0 placeholder, so the commit build stamps 0.0.0 unless told
+        # otherwise. `-c.extraMetadata.version` is the sanctioned override
+        # (upstream's own release pipeline passes the same flag) and the
+        # prepared wrapper admits it — it lands last, so it wins.
         shell: bash
         run: |
           set -euo pipefail
           chmod +x scripts/build-bundle.sh
-          ./scripts/build-bundle.sh --variant "$VARIANT"
+          ./scripts/build-bundle.sh --variant "$VARIANT" -- "-c.extraMetadata.version=${VERSION}"
 
       - name: Inspect and stage artifacts
         id: stage
@@ -209,8 +215,10 @@ jobs:
           BUILT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
           echo "Info.plist CFBundleShortVersionString = $BUILT_VERSION (upstream $VERSION)"
           if [ -n "${VERSION:-}" ] && [ "$BUILT_VERSION" != "$VERSION" ]; then
-            echo "::warning::packaged version '$BUILT_VERSION' does not match upstream '$VERSION'"
+            echo "::error::packaged version '$BUILT_VERSION' does not match upstream '$VERSION'"
+            exit 1
           fi
+          echo "bundle: $(basename "$APP")"
 
           # arm64 binaries cannot launch without a signature. electron-builder
           # skips signing when no Developer ID exists; ad-hoc sign in that case
@@ -277,6 +285,7 @@ jobs:
             | Upstream commit | `${{ needs.check-release.outputs.commit }}` |
             | App version (Info.plist) | `${{ steps.stage.outputs.version }}` |
             | Variant | light client (`--variant light`) — GUI only, no bundled agent |
+            | App bundle | `Hermes Light <commit7>.app` (upstream's commit-build identity: no self-update feed) |
             | Signature | `${{ steps.stage.outputs.signature }}` (not notarized) |
             | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
             | Built in Actions | run #${{ github.run_number }} |

@@ -17,6 +17,10 @@ Every release here carries two assets built from the matching upstream tag:
 
 - **Variant:** `light` — the remote-only client. It ships no bundled Python agent; point it at a
   backend with **Settings → Gateways → Remote gateway** (or `HERMES_DESKTOP_REMOTE_URL`).
+- **App bundle name:** `Hermes Light <commit7>.app`. That is upstream's commit-build identity —
+  the bundle carries the short upstream commit and deliberately has no self-update feed, so
+  install the next version by downloading the next release. **Help → About** shows the plain
+  release version (e.g. `0.23.6`).
 - **Platform:** Apple Silicon (`arm64`) only — upstream dropped Intel macOS builds.
   Requires macOS 13 Ventura or newer.
 - **Signature:** unsigned, not notarized (this repo holds no Apple Developer credentials).
