@@ -5,7 +5,7 @@
 # edit those two lines by hand — the next release overwrites them.
 cask "hermes-light" do
   version "0.23.6"
-  sha256 "099774d0d0f316e8a592ebc4482e1f4378611b814cafdb3cf459412e82088239"
+  sha256 "4274337f2a3a353a6ead42127ee01e4c1b234152a2bbe04b56244ffa6db76623"
 
   url "https://github.com/qindj/hermes-desktop-mac/releases/download/v#{version}/Hermes-desktop-mac-arm64-#{version}.dmg",
       verified: "github.com/qindj/hermes-desktop-mac/"
