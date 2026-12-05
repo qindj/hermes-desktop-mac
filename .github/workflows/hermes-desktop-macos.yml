@@ -187,19 +187,34 @@ jobs:
           git describe --tags --always || true
 
       - name: Build bundle (light variant → DMG + ZIP)
-        # The documented local build: no signing, no notarization, no publish.
-        # shell must be bash: the script is bash, not zsh-on-macOS default.
-        #
-        # Versions: both package.json and pyproject.toml in the tree carry the
-        # 0.0.0 placeholder, so the commit build stamps 0.0.0 unless told
-        # otherwise. `-c.extraMetadata.version` is the sanctioned override
-        # (upstream's own release pipeline passes the same flag) and the
-        # prepared wrapper admits it — it lands last, so it wins.
+        # A RELEASE build, not `scripts/build-bundle.sh` (which always builds the
+        # checkout as a commit build). The difference matters to the app itself:
+        #   commit build  → display name "Hermes Light <sha7>", appId
+        #                   com.nousresearch.hermes-light-<sha7>; Electron's
+        #                   userData dir follows the display name, so every
+        #                   release is a NEW app with EMPTY settings.
+        #   release build → "Hermes Light", com.nousresearch.hermes-light:
+        #                   stable identity, settings carry over, the bundle
+        #                   replaces the old one in /Applications.
+        # The driver only admits a stable tag when the checkout carries that
+        # tag's "claim" ref (upstream's pipeline creates it server-side; it reads
+        # the claim's tagger timestamp as the release epoch). Mint an equivalent
+        # local annotated tag — never pushed, discarded with the runner.
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x scripts/build-bundle.sh
-          ./scripts/build-bundle.sh --variant "$VARIANT" -- "-c.extraMetadata.version=${VERSION}"
+          CLAIM_TAG="rc.900-${UPSTREAM_TAG}"
+          git -c user.name="hermes-mac-ci" -c user.email="ci@localhost" \
+              tag -a "$CLAIM_TAG" -m "local release claim for ${UPSTREAM_TAG}" HEAD
+          export RELEASE_CLAIM_TAG="$CLAIM_TAG"
+          export RELEASE_CLAIM_OBJECT="$(git rev-parse "refs/tags/$CLAIM_TAG")"
+
+          # Same hygiene as scripts/build-bundle.sh: this build never signs.
+          unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_NOTARY_PROFILE \
+                APPLE_SIGNING_IDENTITY CSC_LINK CSC_KEY_PASSWORD CSC_NAME CSC_KEYCHAIN
+          export CSC_IDENTITY_AUTO_DISCOVERY=false
+
+          python3 scripts/bundles/desktop.py --tag "$UPSTREAM_TAG" --variant "$VARIANT" --clean
 
       - name: Inspect and stage artifacts
         id: stage
@@ -286,7 +301,7 @@ jobs:
             | Upstream commit | `${{ needs.check-release.outputs.commit }}` |
             | App version (Info.plist) | `${{ steps.stage.outputs.version }}` |
             | Variant | light client (`--variant light`) — GUI only, no bundled agent |
-            | App bundle | `${{ steps.stage.outputs.bundle }}` (upstream's commit-build identity: no self-update feed) |
+            | App bundle | `${{ steps.stage.outputs.bundle }}` (stable release identity) |
             | Signature | `${{ steps.stage.outputs.signature }}` (not notarized) |
             | Assets | `${{ steps.stage.outputs.base }}.dmg`, `${{ steps.stage.outputs.base }}.zip` |
             | Built in Actions | run #${{ github.run_number }} |
@@ -306,7 +321,9 @@ jobs:
             (or `HERMES_DESKTOP_REMOTE_URL`).
 
             **Update check:** **Help → About** must show `${{ steps.stage.outputs.version }}`,
-            otherwise you are running an older download.
+            otherwise you are running an older download. In-app updating is not supported for
+            this unsigned build — download the next release here; it replaces the installed app
+            and keeps your settings.
 
             **Unsigned / unofficial:** not affiliated with Nous Research; no Developer ID
             signature and no notarization. See the repo README.

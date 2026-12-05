@@ -17,10 +17,9 @@ Every release here carries two assets built from the matching upstream tag:
 
 - **Variant:** `light` — the remote-only client. It ships no bundled Python agent; point it at a
   backend with **Settings → Gateways → Remote gateway** (or `HERMES_DESKTOP_REMOTE_URL`).
-- **App bundle name:** `Hermes Light <commit7>.app`. That is upstream's commit-build identity —
-  the bundle carries the short upstream commit and deliberately has no self-update feed, so
-  install the next version by downloading the next release. **Help → About** shows the plain
-  release version (e.g. `0.23.6`).
+- **App bundle:** `Hermes Light.app`, bundle id `com.nousresearch.hermes-light` — the stable
+  release identity, so a new release **replaces** the installed app and **keeps your settings**
+  (gateway, tokens, window state). **Help → About** shows the plain release version (`0.23.6`).
 - **Platform:** Apple Silicon (`arm64`) only — upstream dropped Intel macOS builds.
   Requires macOS 13 Ventura or newer.
 - **Signature:** unsigned, not notarized (this repo holds no Apple Developer credentials).
@@ -28,11 +27,11 @@ Every release here carries two assets built from the matching upstream tag:
 ## Install
 
 1. Download the `.dmg` from the [Releases](../../releases) page and open it.
-2. Drag the app bundle (`Hermes Light <commit7>.app`) to `Applications`.
-3. Clear the quarantine flag once, because the build is not notarized:
+2. Drag `Hermes Light.app` to `Applications` (the next release replaces it in place).
+3. Clear the quarantine flag once per download, because the build is not notarized:
 
    ```sh
-   xattr -dr com.apple.quarantine "/Applications/Hermes Light <commit7>.app"
+   xattr -dr com.apple.quarantine "/Applications/Hermes Light.app"
    ```
 
    (or right-click the app → **Open** on first launch and confirm).
@@ -53,15 +52,23 @@ check-release  →  build-mac  →  GitHub Release
    the tag to its exact commit, and skips the build when this repo already published that
    tag **at that commit** with a `.dmg` asset. A moved or retagged upstream tag rebuilds.
 2. **build-mac** checks out that tag on a GitHub-hosted Apple Silicon runner, selects Xcode 26 when
-   present (for the macOS 26 layered icon), and runs the documented local build:
+   present (for the macOS 26 layered icon), and runs upstream's release driver for the light
+   variant:
 
    ```sh
-   ./scripts/build-bundle.sh --variant light
+   # upstream's pipeline creates this "claim" ref server-side; we mint an
+   # equivalent local annotated tag so the tag build is admitted
+   git tag -a "rc.900-$TAG" -m "local release claim" HEAD
+   RELEASE_CLAIM_TAG="rc.900-$TAG" RELEASE_CLAIM_OBJECT=$(git rev-parse "refs/tags/rc.900-$TAG") \
+     python3 scripts/bundles/desktop.py --tag "$TAG" --variant light --clean
    ```
 
-   That is the same command from upstream's own docs (`apps/desktop/BUILDING.md`) and the
-   maintainer's answer in the upstream issue thread — no signing, no notarization, artifacts land
-   in `apps/desktop/release/`.
+   This is the same driver and variant as `scripts/build-bundle.sh --variant light` (upstream's
+   documented local build, and the answer in the upstream issue thread), with one difference: a
+   **tag** build instead of a **commit** build. Commit builds brand themselves with the short SHA
+   (`Hermes Light a6d60ed`) and therefore get a fresh, empty Electron settings directory on every
+   release; the tag build keeps the stable `Hermes Light` identity, so upgrades replace the app and
+   keep your settings. The build is unsigned and not notarized either way.
 3. The step then verifies the packaged version against the upstream tag, ad-hoc signs the `.app`
    **only if** electron-builder left it unsigned (arm64 binaries will not launch otherwise), and
    publishes the DMG + ZIP as a release tagged exactly like upstream (e.g. `v0.23.6`), with the
@@ -75,8 +82,14 @@ optional `force` or an explicit upstream `tag`.
 The upstream release pipeline (`desktop-bundled-release.yml`) signs, notarizes, stages an
 electron-updater feed and publishes to R2. None of that is reproducible without Apple and
 Cloudflare credentials, so this repo deliberately does the **one** thing that works without them:
-the local bundle build, ad-hoc signed. No update feed is baked in, so the app's self-updater stays
-inert — install new versions by downloading the next release.
+the local bundle build, ad-hoc signed.
+
+Two consequences follow from dropping the signing credentials:
+
+- The app is ad-hoc signed only, so Gatekeeper needs the one-time `xattr` step above.
+- No update feed is published here, so **Check for Updates** in the app menu cannot install
+  anything. Install new versions by downloading the next release; because the bundle name and id
+  are stable, the new copy replaces the old one and your settings stay.
 
 ## Build it yourself
 
