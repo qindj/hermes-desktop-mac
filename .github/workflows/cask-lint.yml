@@ -42,6 +42,11 @@ jobs:
           brew tap qindj/hermes-desktop-mac "file://${GITHUB_WORKSPACE}"
           brew tap | grep hermes-desktop-mac
 
+      - name: Trust this one cask
+        # Tap trust is required by default; trusting the cask (not the tap)
+        # is the narrowest grant and is what `brew info` needs to load it.
+        run: brew trust --cask qindj/hermes-desktop-mac/hermes-light
+
       - name: Load the cask (fails on any deprecation warning)
         run: |
           set -euo pipefail
