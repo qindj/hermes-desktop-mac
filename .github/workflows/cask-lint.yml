@@ -1,0 +1,79 @@
+name: Cask lint (macOS)
+
+# Verifies the Homebrew cask in this repo against a real Homebrew on Apple
+# Silicon: deprecation warnings fail the run, and the cask is actually
+# installed (download → sha256 check → dmg mount → /Applications).
+#
+# Runs only when the cask changes or when dispatched by hand — the release
+# workflow does not wait for it.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Casks/**'
+      - '.github/workflows/cask-lint.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cask-lint
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: brew info + install
+    runs-on: macos-15          # arm64, same arch the cask targets
+    timeout-minutes: 25
+    env:
+      NONINTERACTIVE: '1'      # never block on a prompt in CI
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Homebrew version
+        run: brew --version
+
+      - name: Tap this checkout
+        run: |
+          set -euo pipefail
+          brew tap qindj/hermes-desktop-mac "file://${GITHUB_WORKSPACE}"
+          brew tap | grep hermes-desktop-mac
+
+      - name: Load the cask (fails on any deprecation warning)
+        run: |
+          set -euo pipefail
+          out=$(brew info --cask qindj/hermes-desktop-mac/hermes-light 2>&1 || true)
+          printf '%s\n' "$out"
+          if grep -qiE 'deprecat|Error:' <<<"$out"; then
+            echo "::error::the cask emits deprecation warnings or fails to load"
+            exit 1
+          fi
+          grep -qE '^  version ' <<<"$out" || { echo "::error::brew info did not report a version"; exit 1; }
+
+      - name: Audit (informational, non-blocking)
+        continue-on-error: true
+        run: brew audit --cask --online qindj/hermes-desktop-mac/hermes-light
+
+      - name: Install the cask for real
+        run: |
+          set -euo pipefail
+          brew install --cask qindj/hermes-desktop-mac/hermes-light
+          app="/Applications/Hermes Light.app"
+          test -d "$app" || { echo "::error::$app was not installed"; exit 1; }
+          echo "installed: $app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
+          codesign --verify --strict "$app" && echo "signature verifies"
+          brew list --cask --versions hermes-light
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Cask lint"
+            echo ""
+            echo "brew: \`$(brew --version | head -1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
