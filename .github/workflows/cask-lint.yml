@@ -27,6 +27,7 @@ jobs:
     runs-on: macos-15          # arm64, same arch the cask targets
     timeout-minutes: 25
     env:
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}   # `brew audit --online` needs the API
       NONINTERACTIVE: '1'      # never block on a prompt in CI
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
