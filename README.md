@@ -33,7 +33,7 @@ brew tap qindj/hermes-desktop-mac https://github.com/qindj/hermes-desktop-mac
 brew install --cask qindj/hermes-desktop-mac/hermes-light
 ```
 
-New releases: `brew update && brew upgrade --cask hermes-light`. The cask in this repo is bumped by
+New releases: `brew update && brew upgrade --cask qindj/hermes-desktop-mac/hermes-light`. The cask in this repo is bumped by
 the release run itself (`.github/workflows/hermes-desktop-macos.yml`, job `update-cask`: it rewrites
 `version` + the DMG's `sha256` and commits them), so `brew update` is all that stands between a
 published release and your machine.
@@ -44,8 +44,10 @@ Two things about the commands above:
   repositories for the one-argument form, and this cask lives in the build repo rather than a
   dedicated tap.
 - The **fully qualified** cask name (`qindj/hermes-desktop-mac/hermes-light`) is what grants trust
-  for this one cask. `brew install hermes-light` by short name additionally needs
-  `brew trust --cask qindj/hermes-desktop-mac/hermes-light`.
+  for this one cask, so keep it on `install` and `upgrade`. Using the short name
+  (`brew upgrade --cask hermes-light`, `brew info hermes-light`) needs a one-time
+  `brew trust --cask qindj/hermes-desktop-mac/hermes-light` first — Homebrew refuses to load a cask
+  from an untrusted tap otherwise.
 
 ### DMG
 
