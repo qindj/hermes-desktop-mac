@@ -7,8 +7,7 @@ cask "hermes-light" do
   version "0.23.6"
   sha256 "4274337f2a3a353a6ead42127ee01e4c1b234152a2bbe04b56244ffa6db76623"
 
-  url "https://github.com/qindj/hermes-desktop-mac/releases/download/v#{version}/Hermes-desktop-mac-arm64-#{version}.dmg",
-      verified: "github.com/qindj/hermes-desktop-mac/"
+  url "https://github.com/qindj/hermes-desktop-mac/releases/download/v#{version}/Hermes-desktop-mac-arm64-#{version}.dmg"
   name "Hermes Light"
   desc "Remote client for the Hermes Agent desktop app (unofficial build)"
   homepage "https://github.com/qindj/hermes-desktop-mac"
@@ -19,7 +18,7 @@ cask "hermes-light" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Hermes Light.app"
 
