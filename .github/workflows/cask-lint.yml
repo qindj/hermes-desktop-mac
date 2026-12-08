@@ -56,7 +56,10 @@ jobs:
             echo "::error::the cask emits deprecation warnings or fails to load"
             exit 1
           fi
-          grep -qE '^  version ' <<<"$out" || { echo "::error::brew info did not report a version"; exit 1; }
+          declared=$(brew info --cask --json=v2 qindj/hermes-desktop-mac/hermes-light | jq -r '.casks[0].version')
+          echo "declared version: $declared"
+          [ -n "$declared" ] && [ "$declared" != "null" ] || { echo "::error::the cask reports no version"; exit 1; }
+          grep -qF "$declared" <<<"$out" || { echo "::error::brew info disagrees with the cask version"; exit 1; }
 
       - name: Audit (informational, non-blocking)
         continue-on-error: true
