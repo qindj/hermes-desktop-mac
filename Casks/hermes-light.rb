@@ -4,8 +4,8 @@
 # (job: update-cask) every time a new upstream release is published here. Do not
 # edit those two lines by hand — the next release overwrites them.
 cask "hermes-light" do
-  version "1.0.2"
-  sha256 "d33231daed9f8e46f9d0b525d6ed977e9dcaa5340742e7fb8ea04d04c535f7b8"
+  version "1.0.3"
+  sha256 "183e13da457d8a56e5dfaef128467078f0ebba201422e3e03537958766f29ad4"
 
   url "https://github.com/qindj/hermes-desktop-mac/releases/download/v#{version}/Hermes-desktop-mac-arm64-#{version}.dmg"
   name "Hermes Light"
