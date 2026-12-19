@@ -33,7 +33,7 @@ on:
         type: string
         required: false
   schedule:
-    - cron: '5 5 * * *'   # every day 05:05 UTC — cheap check, build only on a new version
+    - cron: '23 * * * *'   # hourly — the check job is a few seconds; builds only on a new version
 
 permissions:
   contents: write          # publish the GitHub Release
