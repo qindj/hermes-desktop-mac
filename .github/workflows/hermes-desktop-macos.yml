@@ -32,6 +32,11 @@ on:
         description: 'Upstream tag to build (blank = latest official release)'
         type: string
         required: false
+      retry:
+        description: 'internal: set to 1 by the self-retry job so a retry never loops'
+        type: string
+        default: ''
+        required: false
   schedule:
     - cron: '5 5 * * *'   # every day 05:05 UTC — cheap check, build only on a new version
 
@@ -407,3 +412,42 @@ jobs:
             echo ""
             echo "- \`Casks/hermes-light.rb\` → \`$VERSION\`, sha256 \`$SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ─── Self-heal the one failure mode seen in practice ────────────────────
+  # GitHub cancels a job that sits in the macOS runner queue for 15 minutes
+  # without ever assigning a runner ("cancelled", empty runner name, no steps
+  # executed). That is not a build failure, so re-dispatch the workflow once;
+  # inputs.retry=1 stops it from looping when the queue is still jammed.
+  retry-after-cancel:
+    name: Retry after runner queue timeout
+    needs: [check-release, build-mac]
+    if: >-
+      always() &&
+      needs.check-release.outputs.needs_build == 'true' &&
+      needs.build-mac.result == 'cancelled' &&
+      inputs.retry != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write        # create the workflow_dispatch event
+      contents: write
+    steps:
+      - name: Re-dispatch this workflow once (retry=1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WANT_TAG: ${{ inputs.tag }}
+          WANT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          payload=$(jq -nc --arg ref "$DEFAULT_BRANCH" \
+            --arg tag "${WANT_TAG:-}" --arg force "${WANT_FORCE:-false}" \
+            '{ref: $ref, inputs: {tag: $tag, force: ($force == "true"), retry: "1"}}')
+          echo "dispatching: $payload"
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/hermes-desktop-macos.yml/dispatches" \
+            -d "$payload"
+          echo "re-dispatched with retry=1"
