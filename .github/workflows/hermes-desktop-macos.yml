@@ -418,13 +418,17 @@ jobs:
   # without ever assigning a runner ("cancelled", empty runner name, no steps
   # executed). That is not a build failure, so re-dispatch the workflow once;
   # inputs.retry=1 stops it from looping when the queue is still jammed.
+  # Any non-success build outcome qualifies: a run #27-style cancel while
+  # queued did not satisfy `result == 'cancelled'` in the needs context, so
+  # the condition excludes only success/skipped and prints the real values.
   retry-after-cancel:
     name: Retry after runner queue timeout
     needs: [check-release, build-mac]
     if: >-
       always() &&
       needs.check-release.outputs.needs_build == 'true' &&
-      needs.build-mac.result == 'cancelled' &&
+      needs.build-mac.result != 'success' &&
+      needs.build-mac.result != 'skipped' &&
       inputs.retry != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -440,6 +444,7 @@ jobs:
           WANT_FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
+          echo "build-mac result=[${{ needs.build-mac.result }}] needs_build=[${{ needs.check-release.outputs.needs_build }}] retry=[${{ inputs.retry }}]"
           payload=$(jq -nc --arg ref "$DEFAULT_BRANCH" \
             --arg tag "${WANT_TAG:-}" --arg force "${WANT_FORCE:-false}" \
             '{ref: $ref, inputs: {tag: $tag, force: ($force == "true"), retry: "1"}}')
